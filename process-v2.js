@@ -14,7 +14,12 @@
 //
 // - a readable name and description per contract, from an optional
 //   `template.json` next to its convert.js;
-// - the template version: the start date of the latest price range.
+// - the template version: the start date of the latest price range;
+// - outside France, the country, time zone and unit of the variant key, from
+//   template.json (`country`, `timezone`, `power_unit`);
+// - prices the v1 rows cannot carry (days of the week): an optional
+//   `consumption-v2.js` next to convert.js builds the consumption component of
+//   each price range from its v1 rows, in place of the Gladys translation.
 //
 // Without a template.json, a contract keeps the name Gladys gives it from v1:
 // "<key> <power> kVA".
@@ -33,6 +38,13 @@ const CURRENCY_MAP = {
   yen: "JPY",
 };
 const MAX_NAME_LENGTH = 64;
+// The power units Gladys accepts (ENERGY_CONTRACT_POWER_UNITS of Gladys). Another
+// unit of template.json only names the variant ("– 80 A"): the template then has
+// no subscribed power.
+const GLADYS_POWER_UNITS = ["kVA", "kW"];
+const DEFAULT_COUNTRY = "FR";
+const DEFAULT_TIMEZONE = "Europe/Paris";
+const DEFAULT_POWER_UNIT = "kVA";
 // Start of the span before the first known price (a `dates` condition needs a `from`).
 const EARLIEST_DATE = "1970-01-01";
 const MAX_DESCRIPTION_LENGTH = 512;
@@ -93,9 +105,11 @@ function uncoveredSpans(olderRanges, latestStart) {
  * fixed components of the latest range are dated from its start, with a
  * dated copy over every span no older range covers.
  * @param {Array<object>} rows - Price rows of the variant.
+ * @param {Function} [buildConsumption] - The contract's consumption-v2.js: v1 rows
+ * of one price range → its consumption component, in place of the Gladys one.
  * @returns {object} { tariff, inputs, calendars, contractType, latestStart }.
  */
-function buildVariantTariff(rows) {
+function buildVariantTariff(rows, buildConsumption) {
   const ranges = Array.from(
     new Set(rows.map((r) => `${r.start_date}|${r.end_date || ""}`)),
   )
@@ -135,7 +149,12 @@ function buildVariantTariff(rows) {
     const dates = isCurrent
       ? null
       : { from: range.start, ...(range.end ? { to: range.end } : {}) };
-    converted.tariff.components.forEach((component) => {
+    const components = converted.tariff.components.map((component) =>
+      buildConsumption && component.kind === "consumption"
+        ? buildConsumption(rangeRows)
+        : component,
+    );
+    components.forEach((component) => {
       if (component.kind === "consumption") {
         const rules = component.rules.map((r) =>
           dates ? { ...r, when: { ...(r.when || {}), dates } } : r,
@@ -206,9 +225,20 @@ function checkText(value, field, file, max) {
   }
 }
 
+/** A valid IANA time zone, e.g. "Europe/Zurich". */
+function isTimeZone(value) {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: value });
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
 /**
  * Reads the template.json of a contract folder, if any:
- * `{ "name": { "en": …, "fr": … }, "description": { … } }`.
+ * `{ "name": { "en": …, "fr": … }, "description": { … } }`, and outside France
+ * `"country": "CH", "timezone": "Europe/Zurich", "power_unit": "A"`.
  * The name must leave room for the subscribed power (" – 36 kVA").
  */
 function readMetadata(dir) {
@@ -224,7 +254,7 @@ function readMetadata(dir) {
     throw new Error(`${relative}: ${error.message}`);
   }
   for (const field of Object.keys(metadata)) {
-    if (!["name", "description"].includes(field)) {
+    if (!["name", "description", "country", "timezone", "power_unit"].includes(field)) {
       throw new Error(`${relative}: unknown field "${field}"`);
     }
   }
@@ -237,14 +267,38 @@ function readMetadata(dir) {
       MAX_DESCRIPTION_LENGTH,
     );
   }
+  if (metadata.country !== undefined && !/^[A-Z]{2}$/.test(metadata.country)) {
+    throw new Error(`${relative}: "country" must be a two-letter code, e.g. "CH"`);
+  }
+  if (metadata.timezone !== undefined && !(typeof metadata.timezone === "string" && isTimeZone(metadata.timezone))) {
+    throw new Error(`${relative}: "timezone" must be a time zone, e.g. "Europe/Zurich"`);
+  }
+  if (metadata.power_unit !== undefined && !/^[A-Za-z]{1,4}$/.test(metadata.power_unit)) {
+    throw new Error(`${relative}: "power_unit" must be a unit of 1 to 4 letters, e.g. "kVA"`);
+  }
   return metadata;
 }
 
-const localize = (text, power) =>
+/**
+ * The consumption-v2.js of a contract folder, if any (see buildVariantTariff).
+ */
+function readConsumptionBuilder(dir) {
+  const file = path.join(dir, "consumption-v2.js");
+  if (!fs.existsSync(file)) {
+    return undefined;
+  }
+  const builder = require(file);
+  if (typeof builder !== "function") {
+    throw new Error(`${path.relative(process.cwd(), file)} must export a function`);
+  }
+  return builder;
+}
+
+const localize = (text, power, unit) =>
   Object.fromEntries(
     Object.entries(text).map(([lang, value]) => [
       lang,
-      `${value} – ${power} kVA`,
+      `${value} – ${power} ${unit}`,
     ]),
   );
 
@@ -261,30 +315,35 @@ function buildCatalogueV2(catalogue, folders = {}) {
       continue;
     }
     const metadata = folders[key] ? readMetadata(folders[key]) : null;
+    const buildConsumption = folders[key]
+      ? readConsumptionBuilder(folders[key])
+      : undefined;
+    const unit = metadata?.power_unit || DEFAULT_POWER_UNIT;
+    const isGladysUnit = GLADYS_POWER_UNITS.includes(unit);
     Object.keys(powers)
       .filter((power) => Array.isArray(powers[power]) && powers[power].length)
       .sort((a, b) => Number(a) - Number(b))
       .forEach((power) => {
         const rows = powers[power];
-        const built = buildVariantTariff(rows);
+        const built = buildVariantTariff(rows, buildConsumption);
         const label = `${key} ${power} kVA`;
         templates.push({
           key,
           variant: power,
           name: metadata
-            ? localize(metadata.name, power)
+            ? localize(metadata.name, power, unit)
             : { en: label, fr: label },
           ...(metadata?.description
             ? { description: metadata.description }
             : {}),
-          country: "FR",
+          country: metadata?.country || DEFAULT_COUNTRY,
           currency: toIsoCurrency(rows[0].currency),
-          timezone: "Europe/Paris",
+          timezone: metadata?.timezone || DEFAULT_TIMEZONE,
           pricing_mode: "rules",
           version: built.latestStart,
           contract_type: built.contractType,
-          subscribed_power: Number(power) || null,
-          power_unit: "kVA",
+          subscribed_power: isGladysUnit ? Number(power) || null : null,
+          power_unit: isGladysUnit ? unit : null,
           calendars: built.calendars,
           inputs: built.inputs,
           tariff: built.tariff,
@@ -312,6 +371,7 @@ module.exports = {
   buildCatalogueV2,
   buildVariantTariff,
   readMetadata,
+  readConsumptionBuilder,
   toIsoCurrency,
   LANGUAGES,
 };

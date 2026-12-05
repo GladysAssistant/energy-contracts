@@ -107,6 +107,33 @@ To name a contract, add a `template.json` next to its `convert.js`:
 A contract without `template.json` keeps its current name. Électricité de Strasbourg is the first
 provider named this way.
 
+### Contracts outside France
+
+`template.json` also takes, for a contract outside France:
+
+```json
+{
+  "name": { "en": "SIL nativa – Duo (Epalinges)" },
+  "country": "CH",
+  "timezone": "Europe/Zurich",
+  "power_unit": "A"
+}
+```
+
+- `country` (default `FR`) and `timezone` (default `Europe/Paris`) of the template.
+- `power_unit` (default `kVA`): the unit of the power keys returned by `convert.js`, appended to the
+  name (` – 80 A`). Gladys only knows `kVA` and `kW`: with another unit, the key only names the
+  variant and the template has no subscribed power.
+- The price rows use `"currency": "franc"` for CHF (`euro` otherwise).
+
+### Prices by day of the week (`consumption-v2.js`)
+
+The rows of `contracts.json` carry hours (`hour_slots`), not days. When the price also depends on the
+day, add a `consumption-v2.js` next to `convert.js`: it exports a function that receives the rows of one
+price range and returns the consumption component of the Gladys tariff for `contracts-v2.json`, e.g. a
+peak price on `"weekdays": ["mon", "tue", "wed", "thu", "fri"]` only. `contracts.json` keeps the hours
+of the rows. See [contracts/sil/nativa-duo-peak-off-peak](contracts/sil/nativa-duo-peak-off-peak).
+
 ## Contributing
 
 1. Fork the repository
