@@ -108,7 +108,8 @@ function validateCatalogueV2(contractsData) {
   // Every template.json gives its name to all the powers of its contract.
   const named = v2.templates.filter((t) => t.name.en !== `${t.key} ${t.variant} kVA`);
   for (const t of named) {
-    if (!t.name.en.endsWith(` – ${t.variant} kVA`)) {
+    const unit = t.power_unit || "A";
+    if (!t.name.en.endsWith(` – ${t.variant} ${unit}`)) {
       throw new Error(`${t.key}: the template.json name must end with the subscribed power`);
     }
   }
@@ -122,6 +123,58 @@ function validateCatalogueV2(contractsData) {
   console.log(
     `✅ contracts-v2.json: ${v2.templates.length} templates, ${named.length} with a template.json name`,
   );
+  return v2;
+}
+
+/**
+ * SIL (Switzerland): country, time zone and unit of template.json, no subscribed
+ * power (Gladys only knows kVA and kW), and the DUO weekends of consumption-v2.js.
+ */
+function checkSilTemplates(v2) {
+  console.log("\n📋 Checking the SIL templates...");
+  const find = (key) => {
+    const t = v2.templates.find((x) => x.key === key && x.variant === "80");
+    if (!t) {
+      throw new Error(`${key}: no template for the 80 A meter`);
+    }
+    return t;
+  };
+  const simple = find("sil-nativa-simple-base");
+  const duo = find("sil-nativa-duo-peak-off-peak");
+  for (const t of [simple, duo]) {
+    if (t.country !== "CH" || t.timezone !== "Europe/Zurich" || t.currency !== "CHF") {
+      throw new Error(`${t.key}: expected CH, Europe/Zurich and CHF`);
+    }
+    if (t.subscribed_power !== null || t.power_unit !== null) {
+      throw new Error(`${t.key}: an 80 A meter is not a subscribed power`);
+    }
+  }
+  if (duo.name.fr !== "SIL nativa – Duo (Epalinges) – 80 A") {
+    throw new Error(`${duo.key}: template.json name not applied, got "${duo.name.fr}"`);
+  }
+  // One peak rule per price range, on working days only; off-peak everywhere else.
+  const energy = duo.tariff.components.find((c) => c.kind === "consumption");
+  const peaks = energy.rules.filter((r) => r.label === "peak");
+  const workingDays = JSON.stringify(["mon", "tue", "wed", "thu", "fri"]);
+  if (
+    peaks.length !== 2 ||
+    peaks.some(
+      (r) =>
+        JSON.stringify(r.when.weekdays) !== workingDays ||
+        JSON.stringify(r.when.time) !== JSON.stringify([["08:00", "22:00"]]),
+    )
+  ) {
+    throw new Error(`${duo.key}: the peak price must apply Monday to Friday 08:00-22:00`);
+  }
+  if (energy.fallback.label !== "off-peak" || energy.fallback.price >= peaks[peaks.length - 1].price) {
+    throw new Error(`${duo.key}: the fallback must be the off-peak price`);
+  }
+  // The other providers keep the Gladys translation and the French defaults.
+  const edf = v2.templates.find((t) => t.key === "edf-base" && t.variant === "6");
+  if (!edf || edf.country !== "FR" || edf.power_unit !== "kVA" || edf.subscribed_power !== 6) {
+    throw new Error("edf-base 6 kVA: expected FR, kVA and a subscribed power of 6");
+  }
+  console.log("✅ SIL: CH templates, 80 A meter, DUO peak on working days only");
 }
 
 /**
@@ -166,7 +219,8 @@ function runTests() {
       throw new Error("contracts.json file was not created");
     }
     const contractsData = JSON.parse(fs.readFileSync(contractsPath, "utf-8"));
-    validateCatalogueV2(contractsData);
+    const v2 = validateCatalogueV2(contractsData);
+    checkSilTemplates(v2);
 
     // Step 3: template.json errors
     checkMalformedTemplateJson();

@@ -1,0 +1,15 @@
+{
+  "name": {
+    "en": "SIL nativa – Simple (Epalinges)",
+    "fr": "SIL nativa – Simple (Epalinges)",
+    "de": "SIL nativa – Simple (Epalinges)"
+  },
+  "description": {
+    "en": "Services Industriels de Lausanne, nativa SIMPLE: one kWh price at all hours. It includes energy, grid use, the Epalinges and Vaud taxes, the federal grid surcharge and VAT. The subscription is the fee of a meter below 80 A. Rates: https://www.lausanne.ch/vie-pratique/energies-et-eau/services-industriels/particuliers/je-choisis-mon-offre/electricite.html?tab=tarifs",
+    "fr": "Services Industriels de Lausanne, nativa SIMPLE : un seul prix du kWh à toute heure. Il comprend l'énergie, l'utilisation du réseau, les taxes d'Epalinges et du canton de Vaud, le supplément fédéral sur le réseau et la TVA. L'abonnement est le tarif de mesure d'un compteur de moins de 80 A. Tarifs : https://www.lausanne.ch/vie-pratique/energies-et-eau/services-industriels/particuliers/je-choisis-mon-offre/electricite.html?tab=tarifs",
+    "de": "Services Industriels de Lausanne, nativa SIMPLE: ein kWh-Preis zu jeder Stunde. Er umfasst Energie, Netznutzung, die Abgaben von Epalinges und des Kantons Waadt, den Netzzuschlag des Bundes und die MWST. Das Abonnement ist der Messtarif eines Zählers unter 80 A. Tarife: https://www.lausanne.ch/vie-pratique/energies-et-eau/services-industriels/particuliers/je-choisis-mon-offre/electricite.html?tab=tarifs"
+  },
+  "country": "CH",
+  "timezone": "Europe/Zurich",
+  "power_unit": "A"
+}

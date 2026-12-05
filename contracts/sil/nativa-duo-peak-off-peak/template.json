@@ -1,0 +1,15 @@
+{
+  "name": {
+    "en": "SIL nativa – Duo (Epalinges)",
+    "fr": "SIL nativa – Duo (Epalinges)",
+    "de": "SIL nativa – Duo (Epalinges)"
+  },
+  "description": {
+    "en": "Services Industriels de Lausanne, nativa DUO: peak price Monday to Friday 08:00-22:00, off-peak price at night and all weekend. Prices include energy, grid use, the Epalinges and Vaud taxes, the federal grid surcharge and VAT. The subscription is the fee of a meter below 80 A. Rates: https://www.lausanne.ch/vie-pratique/energies-et-eau/services-industriels/particuliers/je-choisis-mon-offre/electricite.html?tab=tarifs",
+    "fr": "Services Industriels de Lausanne, nativa DUO : heures pleines du lundi au vendredi de 8 h à 22 h, heures creuses la nuit et tout le week-end. Les prix comprennent l'énergie, l'utilisation du réseau, les taxes d'Epalinges et du canton de Vaud, le supplément fédéral sur le réseau et la TVA. L'abonnement est le tarif de mesure d'un compteur de moins de 80 A. Tarifs : https://www.lausanne.ch/vie-pratique/energies-et-eau/services-industriels/particuliers/je-choisis-mon-offre/electricite.html?tab=tarifs",
+    "de": "Services Industriels de Lausanne, nativa DUO: Hochtarif Montag bis Freitag 8–22 Uhr, Niedertarif nachts und am ganzen Wochenende. Die Preise umfassen Energie, Netznutzung, die Abgaben von Epalinges und des Kantons Waadt, den Netzzuschlag des Bundes und die MWST. Das Abonnement ist der Messtarif eines Zählers unter 80 A. Tarife: https://www.lausanne.ch/vie-pratique/energies-et-eau/services-industriels/particuliers/je-choisis-mon-offre/electricite.html?tab=tarifs"
+  },
+  "country": "CH",
+  "timezone": "Europe/Zurich",
+  "power_unit": "A"
+}
