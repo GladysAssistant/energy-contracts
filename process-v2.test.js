@@ -56,8 +56,27 @@ function checkFixedComponentsCoverEveryDateOnce(t, where) {
 }
 
 /**
+ * The contracts of contracts-v2.json only (`"v2_only": true` in template.json),
+ * as process.js builds them: contract key -> { variant: rows }.
+ */
+function v2OnlyContracts(dir = path.join(__dirname, "contracts"), contracts = {}) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      v2OnlyContracts(path.join(dir, entry.name), contracts);
+    }
+  }
+  const metadata = readMetadata(dir);
+  if (metadata?.v2_only) {
+    const key = path.relative(path.join(__dirname, "contracts"), dir).replace(/[/\\]/g, "-");
+    contracts[key] = require(path.join(dir, "convert.js"))();
+  }
+  return contracts;
+}
+
+/**
  * Checks contracts-v2.json (process-v2.js): one template per contract and power,
- * the same keys as contracts.json, and the names of the template.json files.
+ * the keys of contracts.json and of the v2-only contracts, and the names of the
+ * template.json files.
  * @param {Object} contractsData - The content of contracts.json
  */
 function validateCatalogueV2(contractsData) {
@@ -71,8 +90,16 @@ function validateCatalogueV2(contractsData) {
     throw new Error("contracts-v2.json must contain templates and calendars arrays");
   }
 
-  // One template per contract key and subscribed power, nothing more.
-  const expected = Object.entries(contractsData).flatMap(([key, powers]) =>
+  // The v2-only contracts are in contracts-v2.json, not in contracts.json.
+  const v2Only = v2OnlyContracts();
+  for (const key of Object.keys(v2Only)) {
+    if (contractsData[key]) {
+      throw new Error(`${key}: a v2_only contract must not be in contracts.json`);
+    }
+  }
+
+  // One template per contract key and variant, nothing more.
+  const expected = Object.entries({ ...contractsData, ...v2Only }).flatMap(([key, powers]) =>
     Object.keys(powers)
       .filter((power) => powers[power].length > 0)
       .map((power) => `${key} ${power}`),
@@ -105,11 +132,11 @@ function validateCatalogueV2(contractsData) {
     checkFixedComponentsCoverEveryDateOnce(t, where);
   }
 
-  // Every template.json gives its name to all the powers of its contract.
+  // Every template.json gives its name to all the powers of its contract; the
+  // names of other variants (variant_names) are checked in checkSilTemplates.
   const named = v2.templates.filter((t) => t.name.en !== `${t.key} ${t.variant} kVA`);
-  for (const t of named) {
-    const unit = t.power_unit || "A";
-    if (!t.name.en.endsWith(` – ${t.variant} ${unit}`)) {
+  for (const t of named.filter((t) => t.power_unit === "kVA")) {
+    if (!t.name.en.endsWith(` – ${t.variant} kVA`)) {
       throw new Error(`${t.key}: the template.json name must end with the subscribed power`);
     }
   }
@@ -127,30 +154,42 @@ function validateCatalogueV2(contractsData) {
 }
 
 /**
- * SIL (Switzerland): country, time zone and unit of template.json, no subscribed
- * power (Gladys only knows kVA and kW), and the DUO weekends of consumption-v2.js.
+ * SIL (Switzerland): one variant per municipality, named by template.json, no
+ * subscribed power, country and time zone of template.json, prices with the
+ * Swissgrid items, and the DUO weekends of consumption-v2.js.
  */
 function checkSilTemplates(v2) {
   console.log("\n📋 Checking the SIL templates...");
-  const find = (key) => {
-    const t = v2.templates.find((x) => x.key === key && x.variant === "80");
-    if (!t) {
-      throw new Error(`${key}: no template for the 80 A meter`);
-    }
-    return t;
-  };
-  const simple = find("sil-nativa-simple-base");
-  const duo = find("sil-nativa-duo-peak-off-peak");
-  for (const t of [simple, duo]) {
-    if (t.country !== "CH" || t.timezone !== "Europe/Zurich" || t.currency !== "CHF") {
-      throw new Error(`${t.key}: expected CH, Europe/Zurich and CHF`);
-    }
-    if (t.subscribed_power !== null || t.power_unit !== null) {
-      throw new Error(`${t.key}: an 80 A meter is not a subscribed power`);
+  const municipalities = ["epalinges", "lausanne", "le-mont-sur-lausanne", "prilly", "saint-sulpice"];
+  for (const key of ["sil-nativa-simple-base", "sil-nativa-duo-peak-off-peak"]) {
+    const variants = v2.templates.filter((t) => t.key === key).map((t) => t.variant);
+    // Collonges (Valais) is left out: the SIL data has the taxes of Vaud only.
+    if (JSON.stringify(variants) !== JSON.stringify(municipalities)) {
+      throw new Error(`${key}: expected the variants ${municipalities}, got ${variants}`);
     }
   }
-  if (duo.name.fr !== "SIL nativa – Duo (Epalinges) – 80 A") {
-    throw new Error(`${duo.key}: template.json name not applied, got "${duo.name.fr}"`);
+  const find = (key, variant) => v2.templates.find((x) => x.key === key && x.variant === variant);
+  const simple = find("sil-nativa-simple-base", "lausanne");
+  const duo = find("sil-nativa-duo-peak-off-peak", "epalinges");
+  for (const t of v2.templates.filter((x) => x.key.startsWith("sil-"))) {
+    if (t.country !== "CH" || t.timezone !== "Europe/Zurich" || t.currency !== "CHF") {
+      throw new Error(`${t.key} ${t.variant}: expected CH, Europe/Zurich and CHF`);
+    }
+    if (t.subscribed_power !== null || t.power_unit !== null) {
+      throw new Error(`${t.key} ${t.variant}: a municipality is not a subscribed power`);
+    }
+  }
+  if (duo.name.fr !== "SIL nativa – Duo – Epalinges") {
+    throw new Error(`${duo.key}: template.json variant name not applied, got "${duo.name.fr}"`);
+  }
+  // Lausanne SIMPLE 2026, from the SIL tariff sheet (ct/kWh excluding VAT):
+  // energy, grid and Swissgrid items 22.71, Lausanne taxes 4.30, Vaud 0.624,
+  // federal surcharge 2.3; with VAT 8.1%: 32.36 ct.
+  const simple2026 = simple.tariff.components
+    .find((c) => c.kind === "consumption")
+    .rules.find((r) => r.when.dates && r.when.dates.from === "2026-01-01");
+  if (!simple2026 || simple2026.price !== 0.3236) {
+    throw new Error(`${simple.key} lausanne: expected 0.3236 CHF/kWh in 2026, got ${simple2026 && simple2026.price}`);
   }
   // One peak rule per price range, on working days only; off-peak everywhere else.
   const energy = duo.tariff.components.find((c) => c.kind === "consumption");
@@ -174,7 +213,7 @@ function checkSilTemplates(v2) {
   if (!edf || edf.country !== "FR" || edf.power_unit !== "kVA" || edf.subscribed_power !== 6) {
     throw new Error("edf-base 6 kVA: expected FR, kVA and a subscribed power of 6");
   }
-  console.log("✅ SIL: CH templates, 80 A meter, DUO peak on working days only");
+  console.log("✅ SIL: CH templates per municipality, Swissgrid items, DUO peak on working days only");
 }
 
 /**

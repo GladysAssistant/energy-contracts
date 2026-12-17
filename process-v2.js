@@ -15,11 +15,14 @@
 // - a readable name and description per contract, from an optional
 //   `template.json` next to its convert.js;
 // - the template version: the start date of the latest price range;
-// - outside France, the country, time zone and unit of the variant key, from
-//   template.json (`country`, `timezone`, `power_unit`);
+// - outside France, the country and time zone, from template.json (`country`,
+//   `timezone`);
+// - variants that are not a subscribed power (e.g. a municipality): their names,
+//   from template.json (`variant_names`);
 // - prices the v1 rows cannot carry (days of the week): an optional
 //   `consumption-v2.js` next to convert.js builds the consumption component of
-//   each price range from its v1 rows, in place of the Gladys translation.
+//   each price range from its v1 rows, in place of the Gladys translation. Such
+//   a contract is left out of contracts.json (`v2_only` in template.json).
 //
 // Without a template.json, a contract keeps the name Gladys gives it from v1:
 // "<key> <power> kVA".
@@ -38,13 +41,9 @@ const CURRENCY_MAP = {
   yen: "JPY",
 };
 const MAX_NAME_LENGTH = 64;
-// The power units Gladys accepts (ENERGY_CONTRACT_POWER_UNITS of Gladys). Another
-// unit of template.json only names the variant ("– 80 A"): the template then has
-// no subscribed power.
-const GLADYS_POWER_UNITS = ["kVA", "kW"];
 const DEFAULT_COUNTRY = "FR";
 const DEFAULT_TIMEZONE = "Europe/Paris";
-const DEFAULT_POWER_UNIT = "kVA";
+const TEMPLATE_FIELDS = ["name", "description", "country", "timezone", "v2_only", "variant_names"];
 // Start of the span before the first known price (a `dates` condition needs a `from`).
 const EARLIEST_DATE = "1970-01-01";
 const MAX_DESCRIPTION_LENGTH = 512;
@@ -235,11 +234,17 @@ function isTimeZone(value) {
   }
 }
 
+/** The name of a variant in one language: the variant name, else its `en` text. */
+const variantText = (names, lang) => names[lang] || names.en;
+
 /**
  * Reads the template.json of a contract folder, if any:
- * `{ "name": { "en": …, "fr": … }, "description": { … } }`, and outside France
- * `"country": "CH", "timezone": "Europe/Zurich", "power_unit": "A"`.
- * The name must leave room for the subscribed power (" – 36 kVA").
+ * `{ "name": { "en": …, "fr": … }, "description": { … } }`, outside France
+ * `"country": "CH", "timezone": "Europe/Zurich"`, `"v2_only": true` for a
+ * contract of contracts-v2.json only, and `"variant_names": { "<variant>":
+ * { "en": … } }` for variants that are not a subscribed power.
+ * The name must leave room for the subscribed power (" – 36 kVA") or the
+ * variant name.
  */
 function readMetadata(dir) {
   const file = path.join(dir, "template.json");
@@ -254,7 +259,7 @@ function readMetadata(dir) {
     throw new Error(`${relative}: ${error.message}`);
   }
   for (const field of Object.keys(metadata)) {
-    if (!["name", "description", "country", "timezone", "power_unit"].includes(field)) {
+    if (!TEMPLATE_FIELDS.includes(field)) {
       throw new Error(`${relative}: unknown field "${field}"`);
     }
   }
@@ -273,8 +278,23 @@ function readMetadata(dir) {
   if (metadata.timezone !== undefined && !(typeof metadata.timezone === "string" && isTimeZone(metadata.timezone))) {
     throw new Error(`${relative}: "timezone" must be a time zone, e.g. "Europe/Zurich"`);
   }
-  if (metadata.power_unit !== undefined && !/^[A-Za-z]{1,4}$/.test(metadata.power_unit)) {
-    throw new Error(`${relative}: "power_unit" must be a unit of 1 to 4 letters, e.g. "kVA"`);
+  if (metadata.v2_only !== undefined && typeof metadata.v2_only !== "boolean") {
+    throw new Error(`${relative}: "v2_only" must be true or false`);
+  }
+  if (metadata.variant_names !== undefined) {
+    const variants = metadata.variant_names;
+    if (!variants || typeof variants !== "object" || Object.keys(variants).length === 0) {
+      throw new Error(`${relative}: "variant_names" must map each variant to its name`);
+    }
+    for (const [variant, names] of Object.entries(variants)) {
+      checkText(names, `variant_names.${variant}`, relative, MAX_NAME_LENGTH);
+      for (const [lang, name] of Object.entries(metadata.name)) {
+        const full = `${name} – ${variantText(names, lang)}`;
+        if (full.length > MAX_NAME_LENGTH) {
+          throw new Error(`${relative}: "${full}" is longer than ${MAX_NAME_LENGTH} characters`);
+        }
+      }
+    }
   }
   return metadata;
 }
@@ -294,13 +314,20 @@ function readConsumptionBuilder(dir) {
   return builder;
 }
 
-const localize = (text, power, unit) =>
+/** The template name: "<name> – <power> kVA", or "<name> – <variant name>". */
+const localize = (text, power, variantNames) =>
   Object.fromEntries(
     Object.entries(text).map(([lang, value]) => [
       lang,
-      `${value} – ${power} ${unit}`,
+      `${value} – ${variantNames ? variantText(variantNames, lang) : `${power} kVA`}`,
     ]),
   );
+
+/** Variants in order: by power, or by key when they are not powers. */
+const byVariant = (a, b) =>
+  Number.isNaN(Number(a)) || Number.isNaN(Number(b))
+    ? a.localeCompare(b)
+    : Number(a) - Number(b);
 
 /**
  * The v2 catalogue: `{ templates, calendars }`.
@@ -318,37 +345,47 @@ function buildCatalogueV2(catalogue, folders = {}) {
     const buildConsumption = folders[key]
       ? readConsumptionBuilder(folders[key])
       : undefined;
-    const unit = metadata?.power_unit || DEFAULT_POWER_UNIT;
-    const isGladysUnit = GLADYS_POWER_UNITS.includes(unit);
-    Object.keys(powers)
+    const variantNames = metadata?.variant_names;
+    const variants = Object.keys(powers)
       .filter((power) => Array.isArray(powers[power]) && powers[power].length)
-      .sort((a, b) => Number(a) - Number(b))
-      .forEach((power) => {
-        const rows = powers[power];
-        const built = buildVariantTariff(rows, buildConsumption);
-        const label = `${key} ${power} kVA`;
-        templates.push({
-          key,
-          variant: power,
-          name: metadata
-            ? localize(metadata.name, power, unit)
-            : { en: label, fr: label },
-          ...(metadata?.description
-            ? { description: metadata.description }
-            : {}),
-          country: metadata?.country || DEFAULT_COUNTRY,
-          currency: toIsoCurrency(rows[0].currency),
-          timezone: metadata?.timezone || DEFAULT_TIMEZONE,
-          pricing_mode: "rules",
-          version: built.latestStart,
-          contract_type: built.contractType,
-          subscribed_power: isGladysUnit ? Number(power) || null : null,
-          power_unit: isGladysUnit ? unit : null,
-          calendars: built.calendars,
-          inputs: built.inputs,
-          tariff: built.tariff,
-        });
+      .sort(byVariant);
+    if (variantNames) {
+      const unnamed = variants.filter((v) => !variantNames[v]);
+      const unknown = Object.keys(variantNames).filter((v) => !variants.includes(v));
+      if (unnamed.length || unknown.length) {
+        throw new Error(
+          `${key}: template.json "variant_names" must name exactly the variants of convert.js` +
+            (unnamed.length ? `; unnamed: ${unnamed.join(", ")}` : "") +
+            (unknown.length ? `; unknown: ${unknown.join(", ")}` : ""),
+        );
+      }
+    }
+    variants.forEach((power) => {
+      const rows = powers[power];
+      const built = buildVariantTariff(rows, buildConsumption);
+      const label = `${key} ${power} kVA`;
+      templates.push({
+        key,
+        variant: power,
+        name: metadata
+          ? localize(metadata.name, power, variantNames?.[power])
+          : { en: label, fr: label },
+        ...(metadata?.description
+          ? { description: metadata.description }
+          : {}),
+        country: metadata?.country || DEFAULT_COUNTRY,
+        currency: toIsoCurrency(rows[0].currency),
+        timezone: metadata?.timezone || DEFAULT_TIMEZONE,
+        pricing_mode: "rules",
+        version: built.latestStart,
+        contract_type: built.contractType,
+        subscribed_power: variantNames ? null : Number(power) || null,
+        power_unit: variantNames ? null : "kVA",
+        calendars: built.calendars,
+        inputs: built.inputs,
+        tariff: built.tariff,
       });
+    });
   }
   return { templates, calendars: [] };
 }

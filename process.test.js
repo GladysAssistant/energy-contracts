@@ -46,11 +46,9 @@ function validatePriceObject(priceObj, contractType) {
     );
   }
 
-  // The currency names Gladys knows (toIsoCurrency in process-v2.js).
-  const validCurrencies = ["euro", "franc"];
-  if (!validCurrencies.includes(priceObj.currency)) {
+  if (priceObj.currency !== "euro") {
     throw new Error(
-      `Invalid currency in ${contractType}: expected one of '${validCurrencies.join("', '")}', got '${priceObj.currency}'`,
+      `Invalid currency in ${contractType}: expected 'euro', got '${priceObj.currency}'`,
     );
   }
 

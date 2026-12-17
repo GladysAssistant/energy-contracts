@@ -113,26 +113,42 @@ provider named this way.
 
 ```json
 {
-  "name": { "en": "SIL nativa – Duo (Epalinges)" },
+  "name": { "en": "SIL nativa – Duo" },
   "country": "CH",
-  "timezone": "Europe/Zurich",
-  "power_unit": "A"
+  "timezone": "Europe/Zurich"
 }
 ```
 
 - `country` (default `FR`) and `timezone` (default `Europe/Paris`) of the template.
-- `power_unit` (default `kVA`): the unit of the power keys returned by `convert.js`, appended to the
-  name (` – 80 A`). Gladys only knows `kVA` and `kW`: with another unit, the key only names the
-  variant and the template has no subscribed power.
 - The price rows use `"currency": "franc"` for CHF (`euro` otherwise).
 
-### Prices by day of the week (`consumption-v2.js`)
+### Variants that are not a subscribed power (`variant_names`)
+
+The keys returned by `convert.js` are subscribed powers in kVA, appended to the name (` – 6 kVA`).
+When the variants are something else, e.g. the municipality whose taxes apply, name each key in
+`template.json`; the templates then have no subscribed power:
+
+```json
+"variant_names": {
+  "lausanne": { "en": "Lausanne" },
+  "le-mont-sur-lausanne": { "en": "Le Mont-sur-Lausanne" }
+}
+```
+
+The build stops if a key of `convert.js` has no name, or a name no key. The name of the contract and
+of the variant together take 64 characters at most (`SIL nativa – Duo – Lausanne`).
+
+### Contracts of `contracts-v2.json` only (`v2_only`, `consumption-v2.js`)
 
 The rows of `contracts.json` carry hours (`hour_slots`), not days. When the price also depends on the
 day, add a `consumption-v2.js` next to `convert.js`: it exports a function that receives the rows of one
 price range and returns the consumption component of the Gladys tariff for `contracts-v2.json`, e.g. a
-peak price on `"weekdays": ["mon", "tue", "wed", "thu", "fri"]` only. `contracts.json` keeps the hours
-of the rows. See [contracts/sil/nativa-duo-peak-off-peak](contracts/sil/nativa-duo-peak-off-peak).
+peak price on `"weekdays": ["mon", "tue", "wed", "thu", "fri"]` only.
+
+Such a contract cannot be priced right from `contracts.json`: add `"v2_only": true` to its
+`template.json` to leave it out of `contracts.json`. Gladys reads `contracts-v2.json` since 5.2.0, the
+version that brought `weekdays`; older versions don't list the contract. See
+[contracts/sil/nativa-duo-peak-off-peak](contracts/sil/nativa-duo-peak-off-peak).
 
 ## Contributing
 

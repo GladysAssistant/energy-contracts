@@ -5,28 +5,39 @@
 // Source: sil-tarifs-elec.json, the SIL tariffs from
 // https://www.lausanne.ch/vie-pratique/energies-et-eau/services-industriels/particuliers/je-choisis-mon-offre/electricite.html?tab=tarifs
 // in the format published for the Swiss regulator (ElCom), prices in CHF
-// excluding VAT. To update them, replace that file. SIL splits the kWh price into
-// energy, grid use and local taxes; the price of a row adds them up:
+// excluding VAT. To update them, replace that file and, for a new year, add its
+// Swissgrid items to SWISSGRID. SIL splits the kWh price into energy, grid use
+// and taxes; the price of a row adds them up:
 //
-//   energy + grid + taxes of MUNICIPALITY and CANTON + federal grid surcharge,
-//   then VAT.
+//   energy + grid + Swissgrid items + taxes of the municipality and of CANTON
+//   + federal grid surcharge, then VAT.
 //
+// The local taxes differ between the municipalities SIL serves: every contract
+// has one variant per municipality, keyed by its slug ("le-mont-sur-lausanne"),
+// named in the template.json of the contract (`variant_names`).
 // The subscription is the monthly fee of the low-voltage meter below 80 A.
-// SIL contracts have no subscribed power: every contract has a single variant,
-// METER_VARIANT ("80", for the 80 A meter).
 // -----------------------------------------------------------------------------
 
 const DATA = require("./sil-tarifs-elec.json");
 
-// Local taxes differ between the municipalities SIL serves.
-const MUNICIPALITY = "Epalinges";
 const CANTON = "VD";
+// Municipalities of the SIL data left out, and why.
+const EXCLUDED_MUNICIPALITIES = {
+  // Municipality 6211, in Valais: the data has the taxes of Vaud only.
+  Collonges: "not in Vaud",
+};
 // "Supplément pour l'utilisation du réseau de transport national (art. 35 LEne)",
 // set by the Confederation: not in the SIL data. CHF/kWh, excluding VAT.
 const FEDERAL_GRID_SURCHARGE = 0.023;
+// Items charged by Swissgrid, on the SIL tariff sheets ("Tarifs de l'électricité
+// <year>", PDF on the page above) but not in the SIL data: system services,
+// electricity reserve and solidarity costs. CHF/kWh excluding VAT, per year.
+const SWISSGRID = {
+  2026: { systemServices: 0.0027, electricityReserve: 0.0041, solidarityCosts: 0.0005 },
+  2027: { systemServices: 0.0019, electricityReserve: 0.0017, solidarityCosts: 0.0019 },
+};
 const VAT_RATE = 0.081;
 const METER_TARIFF = /^Tarif de mesure - Compteur BT\s*<\s*80A\b/;
-const METER_VARIANT = "80";
 const CUSTOMER_TYPE = "Particuliers";
 const PRICE_SCALE = 10000;
 
@@ -53,9 +64,12 @@ function parseName(name) {
 const covers = (tariff, start, end) => tariff.startDate <= start && tariff.endDate >= end;
 
 /** Prices of a tax list for one place, each a whole-day price in CHF/kWh. */
-function placeTaxes(list, matches, energyField, where) {
-  return (list || [])
-    .filter(matches)
+function placeTaxes(list, matches, baseField, energyField, where) {
+  const taxes = (list || []).filter(matches);
+  if (taxes.some((tax) => tax[baseField] && tax[baseField].price !== 0)) {
+    throw new Error(`SIL: ${where} has a monthly tax, not added to the subscription`);
+  }
+  return taxes
     .flatMap((tax) => tax[energyField] || [])
     .map((entry) => {
       if (entry.priceUnit !== "CHF/kWh" || entry.from !== entry.to) {
@@ -65,8 +79,30 @@ function placeTaxes(list, matches, energyField, where) {
     });
 }
 
-/** Local taxes of MUNICIPALITY and CANTON over a period, CHF/kWh excluding VAT. */
-function regionalTaxes(start, end) {
+/** The municipalities SIL serves, from its local taxes, less EXCLUDED_MUNICIPALITIES. */
+function municipalities() {
+  const names = new Set(
+    DATA.tariffs
+      .filter((t) => t.tariffType === "regional_fees")
+      .flatMap((t) => (t.prices.municipalityTaxes || []).map((m) => m.municipalityName)),
+  );
+  return [...names].filter((name) => !EXCLUDED_MUNICIPALITIES[name]).sort();
+}
+
+/** "Saint-Sulpice (VD)" → "saint-sulpice", "Le Mont-sur-Lausanne" → "le-mont-sur-lausanne". */
+function slug(municipality) {
+  return municipality
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\(.*?\)/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/** Local taxes of a municipality and of CANTON over a period, CHF/kWh excluding VAT. */
+function regionalTaxes(municipality, start, end) {
   let total = 0;
   for (const fee of DATA.tariffs.filter((t) => t.tariffType === "regional_fees")) {
     if (!covers(fee, start, end)) {
@@ -78,11 +114,12 @@ function regionalTaxes(start, end) {
     const prices = [
       ...placeTaxes(
         fee.prices.municipalityTaxes,
-        (m) => m.municipalityName === MUNICIPALITY,
+        (m) => m.municipalityName === municipality,
+        "municipalityBase",
         "municipalityEnergy",
-        MUNICIPALITY,
+        municipality,
       ),
-      ...placeTaxes(fee.prices.cantonalTaxes, (c) => c.cantonName === CANTON, "cantonEnergy", CANTON),
+      ...placeTaxes(fee.prices.cantonalTaxes, (c) => c.cantonName === CANTON, "cantonBase", "cantonEnergy", CANTON),
     ];
     total += prices.reduce((a, b) => a + b, 0);
   }
@@ -166,32 +203,58 @@ const row = (contract, priceType, period, price, slots = null) => ({
   day_type: null,
 });
 
-/** CHF/kWh added to every band of a period: local taxes and federal surcharge. */
-const taxesOf = (period) => regionalTaxes(period.start, period.end) + FEDERAL_GRID_SURCHARGE;
+/** Swissgrid items of a period within one year, CHF/kWh excluding VAT. */
+function swissgridItems(period) {
+  const year = period.start.slice(0, 4);
+  if (period.end.slice(0, 4) !== year) {
+    throw new Error(`SIL: ${period.start} → ${period.end} spans several years of Swissgrid items`);
+  }
+  if (!SWISSGRID[year]) {
+    throw new Error(`SIL: no Swissgrid items for ${year}, add them to SWISSGRID from the SIL tariff sheet`);
+  }
+  return Object.values(SWISSGRID[year]).reduce((a, b) => a + b, 0);
+}
+
+/**
+ * CHF/kWh added to every band of a period in a municipality: Swissgrid items,
+ * local taxes and federal surcharge.
+ */
+const taxesOf = (period, municipality) =>
+  swissgridItems(period) + regionalTaxes(municipality, period.start, period.end) + FEDERAL_GRID_SURCHARGE;
+
+/** The rows of every municipality: { slug: rows of rowsOf(municipality) }. */
+function byMunicipality(rowsOf) {
+  return Object.fromEntries(municipalities().map((municipality) => [slug(municipality), rowsOf(municipality)]));
+}
 
 const subscriptionRow = (contract, period) =>
   row(contract, "subscription", period, withVat(meterFee(period.start, period.end)));
 
 /** SIMPLE: one kWh price at all hours. */
 function simpleRows(product) {
-  const rows = periods(product, "SIMPLE").flatMap((period) => {
+  const prices = periods(product, "SIMPLE").map((period) => {
     const bands = Object.values(bandPrices(period));
     if (bands.length !== 1) {
       throw new Error(`SIL: ${product} SIMPLE should have one price, got ${bands.length}`);
     }
-    return [row("base", "consumption", period, withVat(bands[0] + taxesOf(period))), subscriptionRow("base", period)];
+    return { period, price: bands[0] };
   });
-  return { [METER_VARIANT]: rows };
+  return byMunicipality((municipality) =>
+    prices.flatMap(({ period, price }) => [
+      row("base", "consumption", period, withVat(price + taxesOf(period, municipality))),
+      subscriptionRow("base", period),
+    ]),
+  );
 }
 
 /**
  * DUO: peak price on PEAK_WEEKDAYS during PEAK_HOURS, off-peak price for the
- * other hours. The v1 rows can only carry hours, not days: their off-peak hours
- * are 22:00-08:00 every day. The weekends are in consumption-v2.js.
+ * other hours. The rows carry the hours (peak 08:00-22:00, off-peak
+ * 22:00-08:00); consumption-v2.js adds the days: off-peak all weekend.
  */
 function duoRows(product) {
   const days = PEAK_WEEKDAYS.join(",");
-  const rows = periods(product, "DUO").flatMap((period) => {
+  const prices = periods(product, "DUO").map((period) => {
     const bands = bandPrices(period);
     const peak = bands[`${days}|${PEAK_HOURS[0]}|${PEAK_HOURS[1]}`];
     const night = bands[`${days}|${PEAK_HOURS[1]}|${PEAK_HOURS[0]}`];
@@ -202,17 +265,23 @@ function duoRows(product) {
     if (Math.abs(night - weekend) > 1e-9) {
       throw new Error(`SIL: ${product} DUO night and weekend prices differ (${night}, ${weekend})`);
     }
-    const taxes = taxesOf(period);
-    return [
-      row("peak-off-peak", "consumption", period, withVat(night + taxes), hourSlots(PEAK_HOURS[1], PEAK_HOURS[0])),
-      row("peak-off-peak", "consumption", period, withVat(peak + taxes), hourSlots(PEAK_HOURS[0], PEAK_HOURS[1])),
-      subscriptionRow("peak-off-peak", period),
-    ];
+    return { period, peak, offPeak: night };
   });
-  return { [METER_VARIANT]: rows };
+  return byMunicipality((municipality) =>
+    prices.flatMap(({ period, peak, offPeak }) => {
+      const taxes = taxesOf(period, municipality);
+      return [
+        row("peak-off-peak", "consumption", period, withVat(offPeak + taxes), hourSlots(PEAK_HOURS[1], PEAK_HOURS[0])),
+        row("peak-off-peak", "consumption", period, withVat(peak + taxes), hourSlots(PEAK_HOURS[0], PEAK_HOURS[1])),
+        subscriptionRow("peak-off-peak", period),
+      ];
+    }),
+  );
 }
 
 module.exports = {
+  municipalities,
+  slug,
   simpleRows,
   duoRows,
   hourSlots,
