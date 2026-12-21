@@ -248,10 +248,16 @@ const variantText = (names, lang) => names[lang] || names.en;
  */
 function readMetadata(dir) {
   const file = path.join(dir, "template.json");
+  const relative = path.relative(process.cwd(), file);
+  // A consumption-v2.js prices what v1 rows cannot say (e.g. the days of the
+  // week): without `"v2_only": true`, contracts.json would ship a wrong tariff.
+  const v2OnlyRequired = fs.existsSync(path.join(dir, "consumption-v2.js"));
   if (!fs.existsSync(file)) {
+    if (v2OnlyRequired) {
+      throw new Error(`${relative}: missing, a contract with a consumption-v2.js needs "v2_only": true`);
+    }
     return null;
   }
-  const relative = path.relative(process.cwd(), file);
   let metadata;
   try {
     metadata = JSON.parse(fs.readFileSync(file, "utf-8"));
@@ -280,6 +286,9 @@ function readMetadata(dir) {
   }
   if (metadata.v2_only !== undefined && typeof metadata.v2_only !== "boolean") {
     throw new Error(`${relative}: "v2_only" must be true or false`);
+  }
+  if (v2OnlyRequired && metadata.v2_only !== true) {
+    throw new Error(`${relative}: a contract with a consumption-v2.js needs "v2_only": true`);
   }
   if (metadata.variant_names !== undefined) {
     const variants = metadata.variant_names;

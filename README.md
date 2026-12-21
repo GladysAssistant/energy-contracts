@@ -146,7 +146,8 @@ price range and returns the consumption component of the Gladys tariff for `cont
 peak price on `"weekdays": ["mon", "tue", "wed", "thu", "fri"]` only.
 
 Such a contract cannot be priced right from `contracts.json`: add `"v2_only": true` to its
-`template.json` to leave it out of `contracts.json`. Gladys reads `contracts-v2.json` since 5.2.0, the
+`template.json` to leave it out of `contracts.json` (the build stops if a `consumption-v2.js` has no
+`"v2_only": true` next to it). Gladys reads `contracts-v2.json` since 5.2.0, the
 version that brought `weekdays`; older versions don't list the contract. See
 [contracts/sil/nativa-duo-peak-off-peak](contracts/sil/nativa-duo-peak-off-peak).
 

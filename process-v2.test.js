@@ -240,6 +240,45 @@ function checkMalformedTemplateJson() {
 }
 
 /**
+ * A contract with a consumption-v2.js stops the build unless its template.json
+ * says `"v2_only": true`: contracts.json would otherwise ship a wrong tariff.
+ */
+function checkConsumptionV2NeedsV2Only() {
+  console.log("\n📋 Checking that a consumption-v2.js requires v2_only...");
+  const name = '"name": { "en": "x" }';
+  const cases = [
+    ["no template.json", null, true],
+    ["no v2_only", `{ ${name} }`, true],
+    ["v2_only false", `{ ${name}, "v2_only": false }`, true],
+    ["v2_only true", `{ ${name}, "v2_only": true }`, false],
+  ];
+  for (const [label, template, fails] of cases) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "energy-contracts-"));
+    try {
+      fs.writeFileSync(path.join(dir, "consumption-v2.js"), "module.exports = () => ({});");
+      if (template !== null) {
+        fs.writeFileSync(path.join(dir, "template.json"), template);
+      }
+      let message = null;
+      try {
+        readMetadata(dir);
+      } catch (error) {
+        message = error.message;
+      }
+      if (fails && (message === null || !message.includes("v2_only"))) {
+        throw new Error(`consumption-v2.js with ${label}: expected a v2_only error, got: ${message}`);
+      }
+      if (!fails && message !== null) {
+        throw new Error(`consumption-v2.js with ${label}: unexpected error: ${message}`);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  console.log("✅ A consumption-v2.js without v2_only stops the build");
+}
+
+/**
  * Main test function
  */
 function runTests() {
@@ -263,6 +302,7 @@ function runTests() {
 
     // Step 3: template.json errors
     checkMalformedTemplateJson();
+    checkConsumptionV2NeedsV2Only();
 
     console.log("\n🎉 ALL TESTS PASSED!");
     console.log("=".repeat(50));
