@@ -10,7 +10,7 @@ This project processes energy contract pricing data from any energy providers an
 
 - **contract**: Contract type identifier
 - **price_type**: Always "consumption" for energy consumption pricing
-- **currency**: "euro", "usd"
+- **currency**: "euro", "franc"
 - **start_date**: Start date of the pricing period (ISO format YYYY-MM-DD)
 - **end_date**: End date of the pricing period (ISO format YYYY-MM-DD, null for open-ended)
 - **price**: Price in currency (multiplied by 10000 for integer precision)

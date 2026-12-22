@@ -175,6 +175,11 @@ function bandPrices(period) {
     if (entry.priceUnit !== "CHF/kWh") {
       throw new Error(`SIL: unexpected energy price ${JSON.stringify(entry)}`);
     }
+    // The bands ignore the months: seasonal prices would be added together.
+    // An entry without months applies all year.
+    if (entry.months && new Set(entry.months).size !== 12) {
+      throw new Error(`SIL: seasonal energy price not supported ${JSON.stringify(entry)}`);
+    }
     const days = (entry.weekdays || []).map((d) => SIL_WEEKDAYS[d]).join(",");
     const band = `${days}|${entry.from}|${entry.to}`;
     bands[band] = (bands[band] || 0) + entry.price;
