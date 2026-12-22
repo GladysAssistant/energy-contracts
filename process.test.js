@@ -46,9 +46,9 @@ function validatePriceObject(priceObj, contractType) {
     );
   }
 
-  if (priceObj.currency !== "euro") {
+  if (!["euro", "franc"].includes(priceObj.currency)) {
     throw new Error(
-      `Invalid currency in ${contractType}: expected 'euro', got '${priceObj.currency}'`,
+      `Invalid currency in ${contractType}: expected 'euro' or 'franc', got '${priceObj.currency}'`,
     );
   }
 

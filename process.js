@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { writeContractsV2 } = require("./process-v2");
+const { writeContractsV2, readMetadata } = require("./process-v2");
 
 /**
  * Recursively finds all convert.js files in the contracts directory
@@ -78,9 +78,14 @@ function processAllContracts() {
 // Run the processing
 const { results: allContracts, folders } = processAllContracts();
 
-// Write results to contracts.json file
+// Write results to contracts.json file, without the contracts of
+// contracts-v2.json only (`"v2_only": true` in their template.json): their
+// prices need what v1 rows cannot say, e.g. the days of the week.
+const v1Contracts = Object.fromEntries(
+  Object.entries(allContracts).filter(([key]) => !readMetadata(folders[key])?.v2_only),
+);
 const outputPath = path.join(__dirname, "contracts.json");
-fs.writeFileSync(outputPath, JSON.stringify(allContracts, null, 2));
+fs.writeFileSync(outputPath, JSON.stringify(v1Contracts, null, 2));
 
 // The same contracts in the template format of Gladys (process-v2.js), with the
 // names and descriptions of the template.json files.
@@ -89,4 +94,5 @@ const v2 = writeContractsV2(allContracts, folders);
 console.log('\n=== FINAL RESULTS ===');
 console.log(`✓ Contracts data written to ${outputPath}`);
 console.log(`Total contract types processed: ${Object.keys(allContracts).length}`);
+console.log(`Contract types in contracts.json: ${Object.keys(v1Contracts).length}`);
 console.log(`✓ ${v2.count} templates written to ${v2.outputPath}`);

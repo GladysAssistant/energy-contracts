@@ -10,7 +10,7 @@ This project processes energy contract pricing data from any energy providers an
 
 - **contract**: Contract type identifier
 - **price_type**: Always "consumption" for energy consumption pricing
-- **currency**: "euro", "usd"
+- **currency**: "euro", "franc"
 - **start_date**: Start date of the pricing period (ISO format YYYY-MM-DD)
 - **end_date**: End date of the pricing period (ISO format YYYY-MM-DD, null for open-ended)
 - **price**: Price in currency (multiplied by 10000 for integer precision)
@@ -108,6 +108,50 @@ A contract without `template.json` keeps its current name. Every contract of the
 add one with each new contract, in the same form, `<Provider> <Offer> – <Option>`, the option being
 `Base` / `Heures Creuses` / `Tempo` in French, `Base` / `Off-peak hours` / `Tempo` in English, `Base` /
 `Nebenzeit` / `Tempo` in German and `Base` / `Horas valle` / `Tempo` in Spanish.
+
+### Contracts outside France
+
+`template.json` also takes, for a contract outside France:
+
+```json
+{
+  "name": { "en": "SIL nativa – Duo" },
+  "country": "CH",
+  "timezone": "Europe/Zurich"
+}
+```
+
+- `country` (default `FR`) and `timezone` (default `Europe/Paris`) of the template.
+- The price rows use `"currency": "franc"` for CHF (`euro` otherwise).
+
+### Variants that are not a subscribed power (`variant_names`)
+
+The keys returned by `convert.js` are subscribed powers in kVA, appended to the name (` – 6 kVA`).
+When the variants are something else, e.g. the municipality whose taxes apply, name each key in
+`template.json`; the templates then have no subscribed power:
+
+```json
+"variant_names": {
+  "lausanne": { "en": "Lausanne" },
+  "le-mont-sur-lausanne": { "en": "Le Mont-sur-Lausanne" }
+}
+```
+
+The build stops if a key of `convert.js` has no name, or a name no key. The name of the contract and
+of the variant together take 64 characters at most (`SIL nativa – Duo – Lausanne`).
+
+### Contracts of `contracts-v2.json` only (`v2_only`, `consumption-v2.js`)
+
+The rows of `contracts.json` carry hours (`hour_slots`), not days. When the price also depends on the
+day, add a `consumption-v2.js` next to `convert.js`: it exports a function that receives the rows of one
+price range and returns the consumption component of the Gladys tariff for `contracts-v2.json`, e.g. a
+peak price on `"weekdays": ["mon", "tue", "wed", "thu", "fri"]` only.
+
+Such a contract cannot be priced right from `contracts.json`: add `"v2_only": true` to its
+`template.json` to leave it out of `contracts.json` (the build stops if a `consumption-v2.js` has no
+`"v2_only": true` next to it). Gladys reads `contracts-v2.json` since 5.2.0, the
+version that brought `weekdays`; older versions don't list the contract. See
+[contracts/sil/nativa-duo-peak-off-peak](contracts/sil/nativa-duo-peak-off-peak).
 
 ## Contributing
 
