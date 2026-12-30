@@ -2,7 +2,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execSync } = require("child_process");
-const { readMetadata } = require("./process-v2");
+const { readMetadata, findPriceGaps } = require("./process-v2");
 
 // -----------------------------------------------------------------------------
 // Tests of process-v2.js and contracts-v2.json, as process.test.js tests
@@ -278,6 +278,19 @@ function checkConsumptionV2NeedsV2Only() {
   console.log("✅ A consumption-v2.js without v2_only stops the build");
 }
 
+function checkPriceGaps() {
+  console.log("\n📋 Checking the detection of periods without a price...");
+  const row = (start_date, end_date) => ({ start_date, end_date });
+  const complete = [row("2024-01-01", "2024-12-31"), row("2025-01-01", null)];
+  const withGap = [row("2024-01-01", "2024-06-30"), row("2025-01-01", null)];
+  const gaps = findPriceGaps({ 3: complete, 6: withGap, 9: [...withGap].reverse() });
+  const expected = [{ from: "2024-07-01", to: "2024-12-31", variants: ["6", "9"] }];
+  if (JSON.stringify(gaps) !== JSON.stringify(expected)) {
+    throw new Error(`Unexpected price gaps: ${JSON.stringify(gaps)}`);
+  }
+  console.log("✅ Periods without a price are found");
+}
+
 /**
  * Main test function
  */
@@ -303,6 +316,7 @@ function runTests() {
     // Step 3: template.json errors
     checkMalformedTemplateJson();
     checkConsumptionV2NeedsV2Only();
+    checkPriceGaps();
 
     console.log("\n🎉 ALL TESTS PASSED!");
     console.log("=".repeat(50));

@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { writeContractsV2, readMetadata } = require("./process-v2");
+const { writeContractsV2, readMetadata, findPriceGaps } = require("./process-v2");
 
 /**
  * Recursively finds all convert.js files in the contracts directory
@@ -67,6 +67,9 @@ function processAllContracts() {
       folders[key] = path.dirname(filePath);
 
       console.log(`✓ Successfully processed ${key}`);
+      for (const { from, to, variants } of findPriceGaps(data)) {
+        console.warn(`⚠ ${key}: no price from ${from} to ${to} (${variants.join(", ")})`);
+      }
     } catch (error) {
       console.error(`✗ Error processing ${filePath}:`, error.message);
     }
