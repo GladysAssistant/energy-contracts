@@ -97,6 +97,28 @@ function uncoveredSpans(olderRanges, latestStart) {
 }
 
 /**
+ * The gaps between the price ranges of each variant of a contract: a missing
+ * price, or a wrong date, in the source files. Variants with the same gap are
+ * grouped.
+ * @param {object} variants - Variant (e.g. subscribed power) → v1 price rows.
+ * @returns {Array<object>} { from, to, variants } with inclusive dates.
+ */
+function findPriceGaps(variants) {
+  const gaps = new Map();
+  for (const [variant, rows] of Object.entries(variants)) {
+    const ranges = rows.map((row) => ({ start: row.start_date, end: row.end_date }));
+    const latestStart = ranges.reduce((max, { start }) => (start > max ? start : max), "");
+    for (const { from, to } of uncoveredSpans(ranges, latestStart)) {
+      if (from === EARLIEST_DATE) continue; // before the first known price
+      const gap = gaps.get(`${from} ${to}`) || { from, to, variants: [] };
+      gap.variants.push(variant);
+      gaps.set(`${from} ${to}`, gap);
+    }
+  }
+  return [...gaps.values()].sort((a, b) => (a.from < b.from ? -1 : 1));
+}
+
+/**
  * The tariff of one contract key and one power: the latest price range gives
  * the undated rules and the fallback, the older ranges become rules and fixed
  * components scoped by a `dates` condition, placed first. Same algorithm as
@@ -416,6 +438,7 @@ module.exports = {
   writeContractsV2,
   buildCatalogueV2,
   buildVariantTariff,
+  findPriceGaps,
   readMetadata,
   readConsumptionBuilder,
   toIsoCurrency,
